@@ -4,13 +4,13 @@
   "description": "CPU Benchmarks",
   "scripts": {
     "start": "vite",
-    "verify": "node server/fileVerify.js",
+    "verify": "node server/fileVerify.ts",
     "start:dev": "vite",
     "build": "tsc -b && vite build",
     "preview": "vite preview",
     "lint": "eslint .",
-    "extract": "node scripts/extract.js",
-    "power": "node scripts/power.js"
+    "extract": "node scripts/extract.ts",
+    "power": "node scripts/power.ts"
   },
   "repository": {
     "type": "git",
@@ -31,6 +31,7 @@
   },
   "devDependencies": {
     "@eslint/js": "^9.39.5",
+    "@types/node": "^24.19.5",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
     "@typescript-eslint/eslint-plugin": "^8.72.1",

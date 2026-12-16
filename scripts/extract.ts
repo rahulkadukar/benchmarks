@@ -2,19 +2,24 @@
 // Run: npm run extract
 // One group per Sandra test and view (all threads, single thread, per thread, vs. speed), in the shape
 // the viewer already uses for data/file.json. Values are converted to one unit per chart.
-const fs = require('fs')
-const path = require('path')
+import fs from 'node:fs'
+import path from 'node:path'
 
-const ROOT = path.join(__dirname, '..', '2020-02')
+interface Parsed { value: number, prefix: string, base: string }
+interface Section { section: string, metrics: Map<string, Parsed>, lowerIsBetter: boolean }
+interface Chart { name: string, unit: string, lowerIsBetter: boolean, datasets: { label: string, data: (number | null)[] }[] }
+interface Group { name: string, benchmarks: Chart[] }
+
+const ROOT = path.join(import.meta.dirname, '..', '2020-02')
 // same order as src/machines.ts; frontier is the i7-14700K (2026 runs), frontier125 the same PC capped at
 // 125 W (PL1 = PL2 = 125 W in ThrottleStop), frontier65 and frontier35 the same PC capped at 65 W and 35 W
 const MACHINES = ['summit', 'tars', 'frontier', 'frontier125', 'frontier65', 'frontier35', 'yellowstone', 'roadrunner', 'bluegene', 'cray']
 
 // Sandra saves its text reports as UTF-8 (2020) or as UTF-16 with a byte-order mark (2026)
-function readText(file) {
+function readText(file: string) {
   const buf = fs.readFileSync(file)
   if (buf[0] === 0xFF && buf[1] === 0xFE) return buf.toString('utf16le').slice(1)
-  return buf.toString('utf8').replace(/^\uFEFF/, '')
+  return buf.toString('utf8').replace(/^﻿/, '')
 }
 
 const TESTS = [
@@ -44,28 +49,30 @@ const LATENCY = [['best_latency', 'Closest cores'], ['worst_latency', 'Farthest 
 // "Blur: Convolution (3x3) Filter x8 AVX2/FMA" -> "Blur: Convolution (3x3) Filter"; the suffix names the CPU's
 // instruction set, which differs between machines running the same test
 const ISA = /^(x\d+|AVX\S*|SSE\S*|FMA\S*|ALU|HWA|MMX\S*|\S+\/HWA)$/
-function testName(name) {
+function testName(name: string) {
   const words = name.trim().split(/\s+/)
   while (words.length > 1 && ISA.test(words[words.length - 1])) words.pop()
   return words.join(' ')
 }
 
 // "17.87GB/s" -> { value: 17.87, prefix: 'G', base: 'B/s' }
-const PREFIX = { '': 1, k: 1e3, M: 1e6, G: 1e9, T: 1e12 }
-function parseValue(text) {
+const PREFIX: Record<string, number> = { '': 1, k: 1e3, M: 1e6, G: 1e9, T: 1e12 }
+function parseValue(text: string): Parsed | null {
   const m = text.match(/^([0-9.]+)\s*([kMGT]?)(.*)$/)
   if (!m) return null
-  let [, value, prefix, base] = m
+  const value = m[1]
+  let prefix = m[2]
+  let base = m[3]
   // units that start with one of the prefix letters but are not prefixed
   if (prefix && !/^(B|OPT|Pix|FLOPS|IPS|OPS|samples)/.test(base)) { base = prefix + base; prefix = '' }
   return { value: Number(value), prefix, base }
 }
 
 // file -> [{ section, metrics: Map(name -> parsed value), lowerIsBetter }]
-function readSections(file) {
+function readSections(file: string) {
   const lines = readText(file).replace(/\r/g, '').split('\n')
-  const sections = []
-  let current = null
+  const sections: Section[] = []
+  let current: Section | null = null
   for (const line of lines) {
     if (!line.trim()) continue
     const i = line.indexOf(' : ')
@@ -83,11 +90,11 @@ function readSections(file) {
 }
 
 // bytes use binary prefixes (Sandra: 1GB = 1024MB), everything else decimal
-const toBase = (v) => v.value * (v.base.startsWith('B') ? Math.pow(1024, Object.keys(PREFIX).indexOf(v.prefix)) : PREFIX[v.prefix])
+const toBase = (v: Parsed) => v.value * (v.base.startsWith('B') ? Math.pow(1024, Object.keys(PREFIX).indexOf(v.prefix)) : PREFIX[v.prefix])
 
 // one chart: the same metric from every machine, in the unit of the smallest value, so none drops below 1
-function chart(name, values, lowerIsBetter) {
-  const present = values.filter(Boolean)
+function chart(name: string, values: (Parsed | null)[], lowerIsBetter: boolean): Chart {
+  const present = values.filter((v): v is Parsed => v !== null)
   const smallest = present.reduce((a, b) => (toBase(b) < toBase(a) ? b : a))
   const scale = toBase({ value: 1, prefix: smallest.prefix, base: smallest.base })
   const unit = smallest.prefix + smallest.base
@@ -100,7 +107,7 @@ function chart(name, values, lowerIsBetter) {
 }
 
 // every machine's section `section` of `file`, merged into charts in the first machine's metric order
-function group(name, suffix, section, nth = 0) {
+function group(name: string, suffix: string, section: string, nth = 0): Group | null {
   const per = MACHINES.map(m => {
     let file = path.join(ROOT, m, `${m}_cpu_${suffix}.txt`)
     if (suffix.endsWith('_mc') && !fs.existsSync(file) && NO_SMT.includes(m)) file = file.replace(/_mc\.txt$/, '_mt.txt')
@@ -110,7 +117,7 @@ function group(name, suffix, section, nth = 0) {
     if (mt !== file && fs.existsSync(mt) && fs.readFileSync(mt).equals(fs.readFileSync(file))) return null
     return readSections(file).filter(s => s.section === section)[nth] ?? null
   })
-  const first = per.find(Boolean)
+  const first = per.find((p): p is Section => p !== null)
   if (!first || first.metrics.size === 0) return null
   const benchmarks = [...first.metrics.keys()]
     .map(metric => chart(metric, per.map(p => p?.metrics.get(metric) ?? null), first.lowerIsBetter))
@@ -118,7 +125,7 @@ function group(name, suffix, section, nth = 0) {
   return benchmarks.length ? { name, benchmarks } : null
 }
 
-const groups = []
+const groups: Group[] = []
 for (const [id, title] of TESTS) {
   for (const [suffix, section, view] of VIEWS) {
     const g = group(`${title} - ${view}`, `${id}_${suffix}`, section)
@@ -135,7 +142,7 @@ for (const [id, view] of LATENCY) {
   if (bandwidth || latency) groups.push({ name: `Inter-core - ${view}`, benchmarks: [...(bandwidth?.benchmarks ?? []), ...(latency?.benchmarks ?? [])] })
 }
 
-fs.writeFileSync(path.join(__dirname, '..', 'data', 'sandra.json'), JSON.stringify(groups) + '\n')
+fs.writeFileSync(path.join(import.meta.dirname, '..', 'data', 'sandra.json'), JSON.stringify(groups) + '\n')
 
 // data/heatmaps.json: each machine's latency between every pair of threads ("U0-U2 Data Latency : 26.6ns"),
 // from the closest-cores run, in machine order
@@ -149,7 +156,7 @@ const heatmaps = MACHINES.map(m => {
   if (pairs.length !== units.length * (units.length - 1) / 2) throw new Error(`${m}: ${pairs.length} pairs for ${units.length} threads`)
   return { units, pairs }
 })
-fs.writeFileSync(path.join(__dirname, '..', 'data', 'heatmaps.json'), JSON.stringify(heatmaps) + '\n')
+fs.writeFileSync(path.join(import.meta.dirname, '..', 'data', 'heatmaps.json'), JSON.stringify(heatmaps) + '\n')
 console.log(`heatmaps: ${heatmaps.map((h, i) => `${MACHINES[i]} ${h ? `${h.units.length}x${h.units.length}` : 'none'}`).join(', ')}`)
 for (const g of groups) {
   console.log(`${g.name}: ${g.benchmarks.length} charts`)

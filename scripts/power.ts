@@ -3,38 +3,42 @@
 // Run: npm run power
 // data/power-runs.json says which time windows belong to which view and machine; Sandra's
 // reports carry no timestamps, so the windows come from the load periods in the plug log.
-const fs = require('fs')
-const path = require('path')
+import fs from 'node:fs'
+import path from 'node:path'
 
-const PLUG_LOG = path.join(process.env.HOME, 'temp', 'one-off', 'ui-watch-mode', 'kasa-data')
+interface PlugRow { t: number, power: number, powerMax?: number }
+interface Entry { view: string, machine: string, plug: string, note: string, runs: [string, string][] }
+interface Run { seconds: number, avg: number, peak: number, idle: number | null, wh: number }
+
+const PLUG_LOG = path.join(process.env.HOME ?? '', 'temp', 'one-off', 'ui-watch-mode', 'kasa-data')
 // idle = the quiet floor (10th percentile) of up to 3 minutes of readings before each run, looking back as
 // far as 10 minutes and skipping every listed run, so back-to-back runs don't count each other as idle
 const IDLE_MS = 3 * 60 * 1000
 const LOOKBACK_MS = 10 * 60 * 1000
 const MARGIN_MS = 10 * 1000
 
-function rows(plug, from, to) {
-  const out = []
+function rows(plug: string, from: number, to: number) {
+  const out: PlugRow[] = []
   for (let day = new Date(from - 86400000); day <= new Date(to + 86400000); day = new Date(day.getTime() + 86400000)) {
     const name = `${day.getFullYear()}-${String(day.getMonth() + 1).padStart(2, '0')}-${String(day.getDate()).padStart(2, '0')}.jsonl`
     const file = path.join(PLUG_LOG, plug, name)
     if (!fs.existsSync(file)) continue
     for (const line of fs.readFileSync(file, 'utf8').split('\n')) {
       if (!line) continue
-      const r = JSON.parse(line)
+      const r = JSON.parse(line) as PlugRow
       if (r.t >= from && r.t <= to) out.push(r)
     }
   }
   return out.sort((a, b) => a.t - b.t)
 }
 
-const floor = (xs) => [...xs].sort((a, b) => a - b)[Math.floor(xs.length * 0.1)]
+const floor = (xs: number[]) => [...xs].sort((a, b) => a - b)[Math.floor(xs.length * 0.1)]
 
-const ENTRIES = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'data', 'power-runs.json'), 'utf8'))
+const ENTRIES = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, '..', 'data', 'power-runs.json'), 'utf8')) as Entry[]
 const WINDOWS = ENTRIES.flatMap(e => e.runs.map(([s, t]) => [Date.parse(s) - MARGIN_MS, Date.parse(t) + MARGIN_MS]))
-const inAnyRun = (t) => WINDOWS.some(([a, b]) => t >= a && t <= b)
+const inAnyRun = (t: number) => WINDOWS.some(([a, b]) => t >= a && t <= b)
 
-function measure(plug, start, end) {
+function measure(plug: string, start: string, end: string): Run {
   const from = Date.parse(start)
   const to = Date.parse(end)
   const run = rows(plug, from, to)
@@ -54,12 +58,12 @@ function measure(plug, start, end) {
   }
 }
 
-const round = (x) => (x === null ? null : Math.round(x * 10) / 10)
-const out = {}
+const round = (x: number | null) => (x === null ? null : Math.round(x * 10) / 10)
+const out: Record<string, Record<string, unknown>> = {}
 for (const entry of ENTRIES) {
   const m = entry.runs.map(([s, e]) => measure(entry.plug, s, e))
-  const mean = (k) => m.reduce((a, r) => a + r[k], 0) / m.length
-  const idles = m.map(r => r.idle).filter(x => x !== null)
+  const mean = (k: 'avg' | 'wh' | 'seconds') => m.reduce((a, r) => a + r[k], 0) / m.length
+  const idles = m.map(r => r.idle).filter((x): x is number => x !== null)
   const result = {
     avgW: round(mean('avg')),
     peakW: round(Math.max(...m.map(r => r.peak))),
@@ -73,4 +77,4 @@ for (const entry of ENTRIES) {
   ;(out[entry.view] ??= {})[entry.machine] = result
   console.log(`${entry.view} / ${entry.machine}: ${result.avgW} W avg (${result.runs} run${result.runs > 1 ? 's' : ''}${result.rangeW ? `, ${result.rangeW.join('-')} W` : ''}), peak ${result.peakW} W, idle ${result.idleW} W, ${result.whPerRun} Wh per run, ${result.seconds} s`)
 }
-fs.writeFileSync(path.join(__dirname, '..', 'data', 'power.json'), JSON.stringify(out, null, 1) + '\n')
+fs.writeFileSync(path.join(import.meta.dirname, '..', 'data', 'power.json'), JSON.stringify(out, null, 1) + '\n')
