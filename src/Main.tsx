@@ -3,7 +3,7 @@ import { Tabs } from '@mantine/core'
 import classes from './Main.module.css'
 import BenchChart, { type Benchmark, type Power } from './BenchChart'
 import powerData from '../data/power.json'
-import describe from './describe'
+import describe, { unitOf } from './describe'
 import chartData from '../data/file.json'
 import sandraData from '../data/sandra.json'
 import heatmapData from '../data/heatmaps.json'
@@ -24,6 +24,13 @@ for (const g of [...chartData, ...sandraData] as Group[]) tests.set(testName(g.n
 const FIRST = ['Single thread', 'All cores', 'All threads']
 const rank = (g: Group) => (FIRST.includes(viewName(g.name)) ? FIRST.indexOf(viewName(g.name)) : FIRST.length)
 for (const groups of tests.values()) groups.sort((a, b) => rank(a) - rank(b))
+
+// the largest value per unit in a view, so charts in the same unit share one scale
+function maxByUnit(benchmarks: Benchmark[]) {
+  const max = new Map<string, number>()
+  for (const b of benchmarks) for (const v of b.datasets[0].data) if (v !== null) max.set(unitOf(b), Math.max(max.get(unitOf(b)) ?? 0, v))
+  return max
+}
 
 const tabClasses = { list: classes.tabs, tab: classes.tab }
 
@@ -78,7 +85,9 @@ export default function Main() {
                 <Tabs.Panel key={g.name} value={g.name}>
                   <div className={classes.header}>{g.name}</div>
                   <PowerNote power={(powerData as Record<string, Record<string, Power>>)[g.name]} />
-                  {g.benchmarks.map(b => <BenchChart key={b.name} benchmark={b} description={describe(g.name, b)} power={(powerData as Record<string, Record<string, Power>>)[g.name]} />)}
+                  <div className={classes.charts}>
+                    {g.benchmarks.map(b => <BenchChart key={b.name} benchmark={b} description={describe(g.name, b)} max={maxByUnit(g.benchmarks).get(unitOf(b))} />)}
+                  </div>
                 </Tabs.Panel>
               ))}
             </Tabs>

@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react'
 import { BarController, BarElement, CategoryScale, Chart, LinearScale, SubTitle, Title, Tooltip, type Plugin } from 'chart.js'
 
+import classes from './Main.module.css'
 import { machines } from './machines'
 
 Chart.register(BarController, BarElement, CategoryScale, LinearScale, SubTitle, Title, Tooltip)
@@ -36,9 +37,9 @@ function besideBar(ctx: CanvasRenderingContext2D, text: string, x: number, y: nu
   return x + width
 }
 
-// writes the CPU name on its bar and the value just past the bar's end, plus the machine's
-// average wall power when there is one; a bar too short for its name gets the name after it
-const barLabels = (power: Record<string, Power>): Plugin<'bar'> => ({
+// writes the CPU name on its bar and the value just past the bar's end;
+// a bar too short for its name gets the name after it. order maps each bar to its machine.
+const barLabels = (order: number[]): Plugin<'bar'> => ({
   id: 'barLabels',
   afterDatasetsDraw(chart) {
     const ctx = chart.ctx
@@ -48,18 +49,18 @@ const barLabels = (power: Record<string, Power>): Plugin<'bar'> => ({
     chart.data.datasets.forEach((dataSet, i) => {
       chart.getDatasetMeta(i).data.forEach((element, j) => {
         const bar = element as BarElement
-        const name = machines[j].name
+        const machine = machines[order[j]]
+        const name = machine.name
         if (dataSet.data[j] === null) {
           besideBar(ctx, `${name}  no result`, bar.base + 6, bar.y)
           return
         }
-        const watts = power[machines[j].id]
-        const value = watts ? `${dataSet.data[j]}  at ${Math.round(watts.avgW)} W` : String(dataSet.data[j])
+        const value = String(dataSet.data[j])
         const start = bar.base
         const end = bar.x
         let x = end + 6
         if (end - start >= ctx.measureText(name).width + 16) {
-          ctx.fillStyle = machines[j].text
+          ctx.fillStyle = machine.text
           ctx.fillText(name, start + 8, bar.y)
         } else {
           x = besideBar(ctx, name, x, bar.y) + 8
@@ -71,28 +72,38 @@ const barLabels = (power: Record<string, Power>): Plugin<'bar'> => ({
   }
 })
 
-export default function BenchChart({ benchmark, description, power = {} }: { readonly benchmark: Benchmark, readonly description: string, readonly power?: Record<string, Power> }) {
+// max: shared with the other charts in the view that use the same unit, so their bars compare
+export default function BenchChart({ benchmark, description, max }: { readonly benchmark: Benchmark, readonly description: string, readonly max?: number }) {
   const canvas = useRef<HTMLCanvasElement>(null)
 
   useEffect(() => {
     if (!canvas.current) return
+    // best result on top; machines with no result last
+    const values = benchmark.datasets[0].data
+    const sign = benchmark.lowerIsBetter ? 1 : -1
+    const order = machines.map((_, i) => i).sort((a, b) => {
+      const va = values[a], vb = values[b]
+      if (va === null || vb === null) return (va === null ? 1 : 0) - (vb === null ? 1 : 0)
+      return sign * (va - vb)
+    })
     const chart = new Chart(canvas.current, {
       type: 'bar',
       data: {
-        labels: machines.map(m => m.name),
+        labels: order.map(i => machines[i].name),
         datasets: benchmark.datasets.map(d => ({
           ...d,
-          backgroundColor: machines.map(m => m.color),
+          data: order.map(i => d.data[i]),
+          backgroundColor: order.map(i => machines[i].color),
           borderWidth: 2,
         })),
       },
-      plugins: [barLabels(power)],
+      plugins: [barLabels(order)],
       options: {
         indexAxis: 'y',
         responsive: true,
-        aspectRatio: 3,
-        // room on the right for the value written past the longest bar, and its wall power when shown
-        layout: { padding: { right: Object.keys(power).length ? 120 : 60 } },
+        maintainAspectRatio: false,
+        // room on the right for the value written past the longest bar
+        layout: { padding: { right: 60 } },
         plugins: {
           legend: { display: false },
           title: { display: true, color: '#DDD', text: benchmark.name },
@@ -101,6 +112,7 @@ export default function BenchChart({ benchmark, description, power = {} }: { rea
         scales: {
           x: {
             min: 0,
+            suggestedMax: max,
             grid: { color: 'rgba(144, 164, 174, 0.35)' },
             ticks: { color: '#DDD' },
           },
@@ -109,7 +121,7 @@ export default function BenchChart({ benchmark, description, power = {} }: { rea
       },
     })
     return () => chart.destroy()
-  }, [benchmark, description, power])
+  }, [benchmark, description, max])
 
-  return <canvas ref={canvas} />
+  return <div className={classes.chart}><canvas ref={canvas} /></div>
 }

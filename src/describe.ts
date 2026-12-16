@@ -27,6 +27,9 @@ function describeExtracted(group: string, unit: string, lowerIsBetter: boolean) 
   return `${unit}, all threads, ${better}`
 }
 
+// a chart's unit, so charts in one view that share it can share a scale
+export const unitOf = (benchmark: Benchmark) => benchmark.unit ?? measures(benchmark.name).unit
+
 export default function describe(group: string, benchmark: Benchmark) {
   if (benchmark.unit !== undefined) return describeExtracted(group, benchmark.unit, benchmark.lowerIsBetter ?? false)
   const chart = benchmark.name
